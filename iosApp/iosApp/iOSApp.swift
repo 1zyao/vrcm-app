@@ -5,6 +5,9 @@ struct iOSApp: App {
     @UIApplicationDelegateAdaptor(ScanAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
     init(){
+        // Before anything else: an uncaught Kotlin exception aborts the process, and the `.ips` on a sideloaded
+        // device carries no exception message. This writes it to Documents/ios-crash.log instead.
+        CrashLogKt.InstallCrashLog()
         MainViewControllerKt.StartKoin()
         // The core has to be up before any screen asks for a client. Without this call `isVrcxCoreReady()` is
         // false, login silently takes the plain Ktor path, and that path fails with "the backend did not

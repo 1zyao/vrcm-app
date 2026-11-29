@@ -87,12 +87,13 @@ internal class BackendFriendActivityTimelineSource(
                 // so filtering after the fact meant "模型" showed only the one or two avatar
                 // changes that happened to sit inside an unfiltered page.
                 filters = types.toFeedFilters(),
-                // The backend pages by (created_at, source_rank, row_id); only the first
-                // two are known here, so the row id doubles as the rank tiebreaker.
+                // The backend pages by (created_at, source_rank, row_id); all three are part of the row's
+                // identity, and `sourceRank` used to be pinned to 0 here - rows from another source table
+                // share a rowid, so paging with a wrong rank could skip or repeat rows.
                 cursor = cursor?.let {
                     buildJsonObject {
                         put("createdAt", Instant.fromEpochMilliseconds(it.occurredAtMillis).toString())
-                        put("sourceRank", 0)
+                        put("sourceRank", it.sourceRank)
                         put("rowId", it.id)
                     }
                 },
@@ -180,6 +181,8 @@ private fun JsonObject.toEvent(
 
     return FriendActivityEvent(
         id = this["rowId"]?.jsonPrimitive?.longOrNull ?: 0L,
+        // Kept so the row can be identified uniquely and paged from: `rowId` alone repeats across tables.
+        sourceRank = this["sourceRank"]?.jsonPrimitive?.longOrNull ?: 0L,
         friendUserId = userId,
         displayName = displayName,
         // Prefer the friend's icon from the roster, then anything the row itself carries.

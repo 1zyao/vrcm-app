@@ -285,7 +285,13 @@ private fun ActivityTimelineList(
                             color = AppTheme.colors.secondaryLabel,
                         )
                     }
-                    itemsIndexed(dateEvents, key = { _, event -> event.id }) { _, event ->
+                    // The row identity is the backend's cursor triple, not `id` alone. `id` is the feed table's
+                    // own rowid, so `_feed_gps` row 1 and `_feed_avatar` row 1 collide - and a duplicate
+                    // LazyColumn key aborts the process with `Key "1" was already used` on iOS.
+                    itemsIndexed(
+                        dateEvents,
+                        key = { _, event -> "${event.occurredAtMillis}:${event.sourceRank}:${event.id}" },
+                    ) { _, event ->
                         FriendTimelineEvent(
                             event = event,
                             onUserClick = { onUserClick(event) },

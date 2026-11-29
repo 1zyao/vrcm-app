@@ -56,6 +56,15 @@ data class FriendActivitySummary(
 
 data class FriendActivityEvent(
     val id: Long,
+    /**
+     * Which feed table the row came from.
+     *
+     * `id` is that table's own rowid, so it is unique *within* a table only: `_feed_gps` row 1 and
+     * `_feed_avatar` row 1 are different events that share an `id`. The backend's cursor has always treated
+     * `(createdAt, sourceRank, rowId)` as the identity; the app dropped the middle part and then keyed a
+     * `LazyColumn` by `id` alone, which crashed Compose with `Key "1" was already used`.
+     */
+    val sourceRank: Long = 0L,
     val friendUserId: String,
     val displayName: String,
     val profileImageUrl: String,

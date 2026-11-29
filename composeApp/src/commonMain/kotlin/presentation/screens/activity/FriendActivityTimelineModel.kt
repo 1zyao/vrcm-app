@@ -64,6 +64,8 @@ sealed interface FriendActivityTimelineState {
 internal data class FriendActivityTimelineCursor(
     val occurredAtMillis: Long,
     val id: Long,
+    /** The backend's third identity component; `id` repeats across feed tables without it. */
+    val sourceRank: Long = 0L,
 )
 
 internal interface FriendActivityTimelineSource {
@@ -389,6 +391,7 @@ class FriendActivityTimelineModel internal constructor(
 private fun FriendActivityEvent.toCursor() = FriendActivityTimelineCursor(
     occurredAtMillis = occurredAtMillis,
     id = id,
+    sourceRank = sourceRank,
 )
 
 private data class FriendActivityEventIdentity(
@@ -403,7 +406,10 @@ private data class FriendActivityEventIdentity(
 
 internal fun Iterable<FriendActivityEvent>.normalizeActivityEvents(): List<FriendActivityEvent> =
     sortedWith(
+        // Same key order the backend pages by: newest first, then (source_rank, row_id) as the tiebreaker.
+        // Sorting on `id` alone gave rows from different feed tables an arbitrary order inside one timestamp.
         compareByDescending<FriendActivityEvent>(FriendActivityEvent::occurredAtMillis)
+            .thenByDescending(FriendActivityEvent::sourceRank)
             .thenByDescending(FriendActivityEvent::id)
     ).distinctBy { event ->
         FriendActivityEventIdentity(
