@@ -6,6 +6,8 @@ import io.github.vrcmteam.vrcm.di.supports.PersistentCookiesStorage
 import io.github.vrcmteam.vrcm.network.api.attributes.AUTH_COOKIE
 import io.github.vrcmteam.vrcm.mobilecore.isVrcxCoreReady
 import io.github.vrcmteam.vrcm.mobilecore.VrcxCoreException
+import io.github.vrcmteam.vrcm.mobilecore.CoreAuthRecovery
+import kotlinx.coroutines.flow.filter
 import io.github.vrcmteam.vrcm.mobilecore.autoLoginStart
 import io.github.vrcmteam.vrcm.mobilecore.loginBasic
 import io.github.vrcmteam.vrcm.mobilecore.loginRespond
@@ -107,6 +109,17 @@ class AuthService(
                 currentAccountDto = accountDto
                 accountDao.saveAccountInfo(accountDto)
             }
+        }
+        // 核心报告会话失效时重登一次。桌面端在同一个信号上做同样的事，所以 token 过期不会把用户踢回登录页；
+        // 手机端以前没人订阅这个事件，401 就只是一个错误提示。
+        CoreAuthRecovery.install { doReTryAuth() }
+        scope.launch {
+            SharedFlowCentre.coreEvents
+                .filter { it == "runtimeVrchatAuthFailure" }
+                .collect {
+                    println("[VrcxCore] runtimeVrchatAuthFailure from core")
+                    CoreAuthRecovery.tryRecover()
+                }
         }
     }
 

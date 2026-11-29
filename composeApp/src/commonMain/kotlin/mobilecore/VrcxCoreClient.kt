@@ -74,11 +74,34 @@ class VrcxCoreClient(
         // for data while the cookie jar is still empty. VRChat answers `401 "Missing Credentials"`, and that
         // single early failure was enough to leave an error banner on the home page. Waiting for the app's
         // session and asking once more turns that into a short delay instead of a visible error.
-        if (!first.isMissingCredentials()) return first
-        val authed = withTimeoutOrNull(SESSION_WAIT_MILLIS) {
-            SharedFlowCentre.currentSession.first { it != null }
-        } != null
-        return if (authed) invokeOnce(cmd, args) else first
+        if (first.isMissingCredentials()) {
+            val authed = withTimeoutOrNull(SESSION_WAIT_MILLIS) {
+                SharedFlowCentre.currentSession.first { it != null }
+            } != null
+            if (authed) return invokeOnce(cmd, args)
+        }
+        return afterReauth(first, cmd, args)
+    }
+
+    /**
+     * 401 时让 service 层重登一次，再重试原命令。
+     *
+     * 会话过期在手机上的表现就是命令回包里的 `status: 401`（`app__vrchat_*` 把 VRChat 的状态原样透传），
+     * 而应用原有的自愈路径只认 `VRCApiException(401)` 和自己的 WebSocket——核心接管网络层后两者都不会再出现，
+     * 于是过期只能靠用户重新登录。这里接上 [CoreAuthRecovery]（由 `AuthService` 注册），行为和桌面端的
+     * `recover_background_auth_after_failure` 对齐。
+     */
+    private suspend fun afterReauth(first: JsonElement, cmd: String, args: JsonElement): JsonElement {
+        if (!first.isUnauthorized()) return first
+        if (!CoreAuthRecovery.tryRecover()) return first
+        println("[VrcxCore] re-authenticated after 401 on $cmd")
+        return invokeOnce(cmd, args)
+    }
+
+    /** `app__vrchat_*` 把 VRChat 的 401 装在 `ok: true` 里返回；只认状态码，不看具体文案。 */
+    private fun JsonElement.isUnauthorized(): Boolean {
+        val obj = this as? JsonObject ?: return false
+        return (obj["status"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0) == 401
     }
 
     /** Whether the failure means the client itself is unusable, rather than the request having failed. */
