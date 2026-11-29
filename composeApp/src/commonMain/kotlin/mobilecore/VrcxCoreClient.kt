@@ -36,22 +36,39 @@ import kotlinx.coroutines.withTimeoutOrNull
 class VrcxCoreClient(
     val baseUrl: String,
     private val token: String,
-    private val http: HttpClient = HttpClient()
+    http: HttpClient = HttpClient()
 ) {
+    /**
+     * Mutable because [resetConnections] replaces it.
+     *
+     * Closing a Ktor `HttpClient` is final: its job completes and every later request on that instance is
+     * cancelled with `Parent job is Completed`. That is exactly what happened on iOS - the app called
+     * [resetConnections] on resume, the shared client was closed for good, and the next command (login) failed
+     * immediately with `Failed to Auth: Parent job is Completed`. A reset has to install a fresh client, not
+     * dispose the only one.
+     */
+    private var http: HttpClient = http
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     suspend fun invoke(cmd: String, args: JsonElement = buildJsonObject {}): JsonElement {
         val first = try {
             invokeOnce(cmd, args)
-        } catch (error: IOException) {
-            // On iOS the whole process is frozen in the background, so the core's threads - and the loopback
-            // connection the HTTP client pooled before freezing - are not in the state the client assumes on
-            // resume. One retry on a fresh connection is the difference between "the app looks broken after
-            // coming back" and a half-second pause.
-            if (!isCoreUnreachable(error)) throw VrcxCoreException("coreUnreachable", coreUnreachableMessage(error))
+        } catch (error: Throwable) {
+            // Two failures warrant one retry on a fresh client:
+            //
+            //  * `IOException` - on iOS the whole process is frozen in the background, so the loopback
+            //    connection pooled before freezing can be dead on resume (`-1004`).
+            //  * a client that was already closed - Ktor reports that as `Parent job is Completed`, and any
+            //    code path that closed the shared client (an older `resetConnections`, a future one) would
+            //    otherwise poison every command until the app restarts.
+            if (!needsFreshClient(error)) throw error
             delay(RESUME_RETRY_DELAY_MILLIS)
             resetConnections()
-            invokeOnce(cmd, args)
+            try {
+                invokeOnce(cmd, args)
+            } catch (retryError: IOException) {
+                throw VrcxCoreException("coreUnreachable", coreUnreachableMessage(retryError))
+            }
         }
         // The core binds its port before it finishes restoring the saved session, so the first screen can ask
         // for data while the cookie jar is still empty. VRChat answers `401 "Missing Credentials"`, and that
@@ -64,18 +81,32 @@ class VrcxCoreClient(
         return if (authed) invokeOnce(cmd, args) else first
     }
 
+    /** Whether the failure means the client itself is unusable, rather than the request having failed. */
+    private fun needsFreshClient(error: Throwable): Boolean {
+        if (error is IOException) return true
+        val message = error.message.orEmpty()
+        // Kotlin coroutines' wording when a child is cancelled because its parent job already completed; the
+        // parent here is the closed `HttpClient`'s job.
+        return message.contains("Parent job is") || message.contains("Client already closed")
+    }
+
     /**
-     * Drops pooled connections so the next call opens a new socket.
+     * Throws away the HTTP client and starts a new one, so the next call opens a fresh socket.
      *
      * Called when the app returns to the foreground: a socket kept from before the process was frozen may be
      * dead without the client knowing, which is what a loopback connection refused (`-1004`) looks like.
+     *
+     * A new client is installed rather than just closing the old one. Closing a Ktor `HttpClient` is permanent -
+     * its job completes and the next request on that instance dies with `Parent job is Completed` - and the first
+     * version of this function did exactly that, which broke every command after the first resume (login
+     * reported `Failed to Auth: Parent job is Completed`).
      */
     fun resetConnections() {
-        runCatching { http.close() }
+        val previous = http
+        http = HttpClient()
+        runCatching { previous.close() }
     }
 
-    private fun isCoreUnreachable(error: Throwable): Boolean =
-        error is IOException || error.cause is IOException
 
     private fun coreUnreachableMessage(error: Throwable): String {
         val detail = error.message?.take(160)?.replace('\n', ' ') ?: error::class.simpleName.orEmpty()
