@@ -103,6 +103,9 @@ internal object LocaleStringsZhHant : LocaleStrings() {
     override val stettingLogout = "登出"
     override val stettingAbout = "關於應用程序"
     override val stettingVersion = "版本"
+     override val settingsCoreVersion = "核心版本"
+     override val settingsCoreVersionUnavailable = "不可用"
+     override fun settingsCoreAppVersion(version: String) = "核心回報的 App 版本 {0}".replace("{0}", version)
     override val stettingClearCache = "清除快取"
     override val stettingAlreadyLatest = "已是最新版本"
     override val stettingPrivacyPolicy = "隱私權政策"

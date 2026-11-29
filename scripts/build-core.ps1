@@ -36,6 +36,27 @@ if (-not $targets) { throw "unknown ABI: $Abi (expected x86_64, arm64-v8a or all
 $env:PATH = "$Msvc;$env:PATH"
 $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = 'link.exe'
 
+# The core reports a version to remote sync (`_sync_devices.app_version`) and to anything that asks it. Without
+# this the value is the `mobile-core` crate's own version - 0.1.0 in every released APK - so the device list
+# showed 0.1.0 for the phone. Baked in at compile time (the core reads `option_env!`) because it is a build-time
+# fact, and taking it from Gradle keeps one source of truth.
+$versionsFile = Join-Path $PSScriptRoot '../gradle/libs.versions.toml'
+if (Test-Path $versionsFile) {
+    $match = Select-String -Path $versionsFile -Pattern '^app-version\s*=\s*"([^"]+)"' | Select-Object -First 1
+    if ($match) {
+        $env:VRCM_APP_VERSION = $match.Matches[0].Groups[1].Value
+    }
+}
+$coreVersionsFile = Join-Path $CoreRepo 'src-tauri/Cargo.toml'
+if (Test-Path $coreVersionsFile) {
+    $match = Select-String -Path $coreVersionsFile -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+    if ($match) {
+        $env:VRCM_CORE_VERSION = $match.Matches[0].Groups[1].Value
+    }
+}
+if ($env:VRCM_APP_VERSION) { Write-Host "==> app version: $env:VRCM_APP_VERSION" }
+if ($env:VRCM_CORE_VERSION) { Write-Host "==> core version: $env:VRCM_CORE_VERSION" }
+
 foreach ($entry in $targets) {
     $abi = $entry.Abi
     $target = $entry.Target

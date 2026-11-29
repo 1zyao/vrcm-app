@@ -38,6 +38,9 @@ internal class BackendFriendActivityTimelineSource(
     override val sessionTokens: Flow<AccountSessionToken?> =
         SharedFlowCentre.currentSession.map { it?.token }
 
+    /** worldId → name, filled from `app__world_summaries_get`; process lifetime is enough for a display cache. */
+    private val resolvedWorldNames = mutableMapOf<String, String>()
+
     override fun observeHead(
         token: AccountSessionToken,
         types: Set<FriendActivityEventType>,
@@ -133,10 +136,64 @@ internal class BackendFriendActivityTimelineSource(
             }.toMap()
         }.getOrElse { emptyMap() }
 
-        return array.mapNotNull { element ->
+        val events = array.mapNotNull { element ->
             val row = runCatching { element.jsonObject }.getOrNull() ?: return@mapNotNull null
             row.toEvent(types, iconsByUser, statusByUser)
         }
+        return withResolvedWorldNames(events)
+    }
+
+    /**
+     * Fills in world names the feed rows did not carry.
+     *
+     * A row records the instance string (`wrld_xxx:12345`) and a `world_name` column, but when the recording
+     * node did not know the name it stores the **world id** there rather than leaving it empty (verified in the
+     * device database: `world_name = 'wrld_4f2bd984-…'`). The timeline printed `worldName` when it was
+     * non-blank, so every such row showed a raw id.
+     *
+     * `app__world_summaries_get` answers from the synced `cache_world` table only (no network, no fetch on a
+     * miss), so a world that is not cached anywhere simply stays unresolved. Results are memoised for the
+     * process lifetime: names rarely change and the timeline reloads every minute.
+     */
+    private suspend fun withResolvedWorldNames(
+        events: List<FriendActivityEvent>,
+    ): List<FriendActivityEvent> {
+        val missing = events.asSequence()
+            .mapNotNull { it.unresolvedWorldId() }
+            .distinct()
+            .filterNot { resolvedWorldNames.containsKey(it) }
+            .toList()
+        if (missing.isNotEmpty()) {
+            runCatching {
+                val summaries = client.worldSummariesGet(missing).jsonObject
+                summaries.forEach { (worldId, value) ->
+                    val name = (value as? JsonObject)?.str("name")?.takeIf { it.isNotBlank() }
+                    if (name != null) resolvedWorldNames[worldId] = name
+                }
+                println(
+                    "[VrcxCore] world names: asked ${missing.size}, " +
+                        "resolved ${missing.count { resolvedWorldNames.containsKey(it) }}"
+                )
+            }.onFailure {
+                println("[VrcxCore] world name lookup failed: ${it::class.simpleName}: ${it.message}")
+            }
+        }
+        return events.map { event ->
+            val resolved = event.unresolvedWorldId()?.let { resolvedWorldNames[it] }
+            if (resolved != null) event.copy(worldName = resolved) else event
+        }
+    }
+
+    /**
+     * The world id when the row's name is missing or is just that id.
+     *
+     * `worldName == worldId` is how the backend records "known world, unknown name", so it has to be treated as
+     * unresolved - otherwise the check never fires and the raw id is what the user sees.
+     */
+    private fun FriendActivityEvent.unresolvedWorldId(): String? {
+        val id = worldId?.takeIf { it.isNotBlank() } ?: return null
+        val name = worldName
+        return id.takeIf { name.isNullOrBlank() || name == id || name.startsWith("wrld_") }
     }
 }
 

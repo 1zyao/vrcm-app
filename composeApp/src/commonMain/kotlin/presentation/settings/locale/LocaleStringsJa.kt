@@ -103,6 +103,9 @@ internal object LocaleStringsJa : LocaleStrings() {
     override val stettingLogout = "ログアウト"
     override val stettingAbout = "アプリについて"
     override val stettingVersion = "バージョン"
+     override val settingsCoreVersion = "コアバージョン"
+     override val settingsCoreVersionUnavailable = "不明"
+     override fun settingsCoreAppVersion(version: String) = "コアが報告したアプリ版 {0}".replace("{0}", version)
     override val stettingClearCache = "キャッシュをクリア"
     override val stettingAlreadyLatest = "すでに最新バージョン"
     override val stettingPrivacyPolicy = "プライバシーポリシー"

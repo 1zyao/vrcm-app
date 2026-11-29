@@ -101,6 +101,11 @@ sealed class LocaleStrings {
     open val stettingLogout: String = "Logout"
     open val stettingAbout: String = "About Application"
     open val stettingVersion: String = "Version"
+    /** 「关于」里的核心版本行：核心随合并上游变化，和 App 发版号不是一回事。 */
+    open val settingsCoreVersion: String = "Core version"
+    open val settingsCoreVersionUnavailable: String = "unavailable"
+    /** 核心上报的 App 版本（子行），用于分辨"App 是新的、核心是旧的"。 */
+    open fun settingsCoreAppVersion(version: String): String = "App reported by core $version"
     open val stettingClearCache: String = "Clear Cache"
     open val statisticsExport = "Export statistics"
     open val friendActivityEventDisplayName = "Display name changed"

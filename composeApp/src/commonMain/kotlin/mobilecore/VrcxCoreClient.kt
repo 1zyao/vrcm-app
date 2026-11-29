@@ -1184,6 +1184,14 @@ suspend fun VrcxCoreClient.syncStatus(): JsonElement = invoke("sync__status")
  *
  * Keys come back resolved (`config:vrcx_maxtablesize_v2`), not as the app spells them.
  */
+/**
+ * 版本信息：核心版本（上游 VRCX-0）+ App 版本（构建时注入核心的那个值）。
+ *
+ * 分开返回是因为两者会不同步：核心更新随合并上游发生，App 版本随发版走。设置页的「关于」两者并列显示，
+ * 用户报问题时就能分辨"App 是新的、核心是旧的"。
+ */
+suspend fun VrcxCoreClient.coreVersion(): JsonElement = invoke("app__core_version")
+
 suspend fun VrcxCoreClient.configListValues(): JsonElement = invoke("app__config_list_values")
 
 /**

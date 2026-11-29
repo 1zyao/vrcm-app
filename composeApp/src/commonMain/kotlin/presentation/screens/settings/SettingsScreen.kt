@@ -85,6 +85,11 @@ import io.github.vrcmteam.vrcm.presentation.designsystem.AppTheme
 import io.github.vrcmteam.vrcm.presentation.designsystem.AppToggle
 import io.github.vrcmteam.vrcm.presentation.designsystem.rememberAppSheetState
 import io.github.vrcmteam.vrcm.presentation.extensions.onApiFailure
+import io.github.vrcmteam.vrcm.mobilecore.coreVersion
+import io.github.vrcmteam.vrcm.mobilecore.vrcxCoreClient
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import io.github.vrcmteam.vrcm.presentation.extensions.openUrl
 import io.github.vrcmteam.vrcm.presentation.navigation.AppDetailRoute
 import io.github.vrcmteam.vrcm.presentation.navigation.LocalNavigator
@@ -633,6 +638,15 @@ private fun AboutSection(platform: AppPlatform) {
     val versionService = koinInject<VersionService>()
     val scope = rememberCoroutineScope()
     var version by remember { mutableStateOf(VersionVo()) }
+    // 核心版本与核心上报的 App 版本。读一次就够，命令是纯编译期常量，没有副作用。
+    var coreVersionLabel by remember { mutableStateOf<String?>(null) }
+    var coreAppVersion by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        runCatching { vrcxCoreClient().coreVersion().jsonObject }.onSuccess { info ->
+            coreVersionLabel = info["coreVersion"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+            coreAppVersion = info["appVersion"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+        }
+    }
     // 不能直接version.not()因为默认为false会导致一点开就显示
     var isLatestVersion by remember { mutableStateOf(false) }
     var isLoadingVersion by remember { mutableStateOf(false) }
@@ -667,6 +681,14 @@ private fun AboutSection(platform: AppPlatform) {
             },
             // 不在应用内检查更新的安装包：版本行只展示版本号
             onClick = platform.updateSource?.let { updateSource -> { checkVersion(updateSource) } },
+        )
+        SettingsRowDivider()
+        // 核心版本单独一行：它随合并上游变化，和 App 的发版号不是一回事。两者并列显示，
+        // 用户报问题时能一眼看出"App 是新的、核心还是旧的"这种组合。
+        AppRow(
+            title = strings.settingsCoreVersion,
+            value = coreVersionLabel ?: strings.settingsCoreVersionUnavailable,
+            subtitle = coreAppVersion?.let { strings.settingsCoreAppVersion(it) },
         )
         SettingsRowDivider()
         AppRow(

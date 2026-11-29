@@ -58,7 +58,14 @@ jobs:
         working-directory: core
         run: |
           rustup target add aarch64-apple-ios
-          cargo build --release --target aarch64-apple-ios -p vrcx-0-mobile-core --lib
+          # The core bakes two versions in at compile time (`option_env!` in crates/mobile-host): the app
+          # version it reports to remote sync (`_sync_devices.app_version`) and its own core version, which the
+          # settings screen shows. Without these the phone reported the fork-only crate's `0.1.0` everywhere.
+          APP_VERSION="$(sed -n 's/^app-version *= *"\(.*\)"/\1/p' ../gradle/libs.versions.toml | head -1)"
+          CORE_VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)"
+          echo "app version: ${APP_VERSION:-<none>} / core version: ${CORE_VERSION:-<none>}"
+          VRCM_APP_VERSION="$APP_VERSION" VRCM_CORE_VERSION="$CORE_VERSION" \
+            cargo build --release --target aarch64-apple-ios -p vrcx-0-mobile-core --lib
           ls -lh target/aarch64-apple-ios/release/libvrcx_0_mobile_core.a
 
       # The cinterop block in composeApp/build.gradle.kts registers itself only when this file exists,
