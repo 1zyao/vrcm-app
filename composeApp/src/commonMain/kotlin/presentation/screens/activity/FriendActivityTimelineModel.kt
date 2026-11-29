@@ -16,6 +16,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
@@ -127,6 +130,7 @@ private class ServiceFriendActivityTimelineSource(
     )
 }
 
+@OptIn(kotlinx.coroutines.FlowPreview::class)
 class FriendActivityTimelineModel internal constructor(
     private val source: FriendActivityTimelineSource,
     private val pageSize: Int = DEFAULT_PAGE_SIZE,
@@ -156,18 +160,29 @@ class FriendActivityTimelineModel internal constructor(
     private var snapshotJob: Job? = null
     private var loadMoreJob: Job? = null
 
+    /** What the last load was for, so a background refresh can be told apart from a filter/account change. */
+    private var lastToken: AccountSessionToken? = null
+    private var lastFilter: FriendActivityTimelineFilter? = null
+
     init {
         require(pageSize > 0) { "pageSize must be positive" }
         // Push: the core announces every change to the projections this timeline is built from. Before
         // this, the only triggers were a session change, a filter change and the manual reload, so the
         // page showed whatever it had loaded when it was opened and never moved again.
+        //
+        // Debounced, and that is not cosmetic: the core emits friend projections every few seconds, and each
+        // reload used to blank the list (`Loading`) and rebuild it. Rebuilding a `LazyColumn` that often, while
+        // the user scrolls, crashed Compose Multiplatform on iOS inside `LazyListMeasuredItem` /
+        // `CupertinoOverscrollEffect` (IllegalArgumentException, unhandled, SIGABRT). Coalescing a burst into
+        // one reload keeps the list stable.
         viewModelScope.launch {
-            SharedFlowCentre.coreEvents.collect { name ->
-                if (name.isActivityProjection()) {
+            SharedFlowCentre.coreEvents
+                .filter { it.isActivityProjection() }
+                .debounce(PUSH_DEBOUNCE_MS)
+                .collect { name ->
                     println("[Feed] reload by core event: $name")
                     reloadRequest.value++
                 }
-            }
         }
         // Floor under the push: a dropped event, a reconnect, or a projection that changed while the app
         // was backgrounded would otherwise leave the page stale until the user pulled it. The cost is one
@@ -195,10 +210,21 @@ class FriendActivityTimelineModel internal constructor(
                 loadMoreJob?.cancel()
                 if (token == null) {
                     _state.value = FriendActivityTimelineState.Content(emptyList(), hasMore = false)
+                    lastToken = null
+                    lastFilter = filter
                     return@collectLatest
                 }
 
-                _state.value = FriendActivityTimelineState.Loading
+                // Only the first load (or a different account/filter) may blank the list. A background refresh
+                // keeps the current rows on screen and swaps them when the new page arrives: blanking is what
+                // made the iOS list rebuild every few seconds, and it also looked like the page was reloading
+                // for no reason.
+                val isContextChange = token != lastToken || filter != lastFilter
+                lastToken = token
+                lastFilter = filter
+                if (isContextChange || _state.value !is FriendActivityTimelineState.Content) {
+                    _state.value = FriendActivityTimelineState.Loading
+                }
                 var emittedContent = false
                 try {
                     source.observeHead(token, filter.eventTypes, pageSize + 1).first { page ->
@@ -396,6 +422,9 @@ internal fun List<FriendActivityEvent>.deduplicateActivityEvents(): List<FriendA
 
 /** 保底轮询间隔：核心推送之外的「有没有变化」兜底，一分钟一次本地库查询。 */
 private const val REFRESH_INTERVAL_MS = 60_000L
+
+/** Burst coalescing for push-driven reloads; the core emits friend projections every few seconds. */
+private const val PUSH_DEBOUNCE_MS = 1_000L
 
 /**
  * 这些核心事件意味着动态时间线可能变了。
