@@ -73,7 +73,17 @@ esac
 
 ARCHIVE_PATH="$(mktemp -d)/VRCM.xcarchive"
 
+# The core bakes two versions in at compile time (`option_env!` in crates/mobile-host): the app version it reports
+# to remote sync (`_sync_devices.app_version`) and its own core version, which 设置 → 关于 shows. Gradle stays the
+# single source of truth for the app version; the core version comes from the core's own manifest. Without this the
+# phone reports `mobile-core`'s crate version (0.1.0) everywhere.
+APP_VERSION="$(sed -n 's/^app-version *= *"\(.*\)"/\1/p' "$REPO_ROOT/gradle/libs.versions.toml" | head -1)"
+CORE_VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$CORE_DIR/src-tauri/Cargo.toml" | head -1)"
+export VRCM_APP_VERSION="$APP_VERSION"
+export VRCM_CORE_VERSION="$CORE_VERSION"
+
 step "Rust core → aarch64-apple-ios ($CARGO_PROFILE)"
+printf '    app version %s, core version %s\n' "${APP_VERSION:-<unknown>}" "${CORE_VERSION:-<unknown>}"
 rustup target add aarch64-apple-ios >/dev/null 2>&1 || true
 (
     cd "$CORE_DIR"
@@ -97,6 +107,11 @@ step "xcodebuild archive ($CONFIGURATION, signing disabled)"
 chmod +x "$REPO_ROOT/gradlew"
 (
     cd "$REPO_ROOT"
+    # The Kotlin/Native framework is linked by the target's run-script phase, which calls Gradle - so these reach
+    # Gradle only through the environment. The HTTP timeouts are not cosmetic: a cold machine pulling the whole
+    # Compose/Maven graph over a slow link fails the build with `SocketTimeoutException: Read timed out` (seen on
+    # the Intel iMac), and the default timeouts are short.
+    export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.internal.http.socketTimeout=180000 -Dorg.gradle.internal.http.connectionTimeout=180000"
     xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp \
         -configuration "$CONFIGURATION" -sdk iphoneos -destination 'generic/platform=iOS' \
         -archivePath "$ARCHIVE_PATH" \

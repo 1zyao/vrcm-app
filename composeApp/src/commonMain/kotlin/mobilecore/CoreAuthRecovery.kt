@@ -3,6 +3,11 @@ package io.github.vrcmteam.vrcm.mobilecore
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+// `kotlin.concurrent.Volatile` explicitly: on the JVM the bare `@Volatile` resolves to `kotlin.jvm.Volatile`
+// through the default imports, so an Android-only compile accepts it - and the iOS target then fails with
+// `Unresolved reference 'Volatile'`. The multiplatform annotation is the one that works on both.
+import kotlin.concurrent.Volatile
+
 /**
  * 让核心返回的 401 能触发一次重新登录。
  *
